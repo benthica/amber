@@ -1,0 +1,75 @@
+mod fossil
+
+pub struct AmberBlock {
+    tick: i64,
+    metric: i64,
+    original_action: str,
+    confidence_bps: i64,
+    block_hash: str,
+}
+
+pub linear struct ReplayTicket {
+    block_hash: str,
+}
+
+pub fn clamp_conf_bps(c: i64) -> i64
+    post(r) => r >= 0 && r <= 10000
+{
+    if c < 0 {
+        return 0
+    }
+    if c > 10000 {
+        return 10000
+    }
+    return c
+}
+
+pub fn compute_block_hash(tick: i64, metric: i64, action: str, conf_bps: i64, prev_hash: str) -> str {
+    let clamped: i64 = clamp_conf_bps(conf_bps)
+    let p1: str = str_concat(i64_to_str(tick), str_concat("|", str_concat(i64_to_str(metric), str_concat("|", action))))
+    let p2: str = str_concat(p1, str_concat("|", str_concat(i64_to_str(clamped), str_concat("|", prev_hash))))
+    return crypto_bytes_to_hex(crypto_blake2b(p2))
+}
+
+pub fn seal_block(tick: i64, metric: i64, action: str, conf_bps: i64, prev_hash: str) -> AmberBlock {
+    let clamped: i64 = clamp_conf_bps(conf_bps)
+    let h: str = compute_block_hash(tick, metric, action, clamped, prev_hash)
+    return AmberBlock {
+        tick: tick,
+        metric: metric,
+        original_action: action,
+        confidence_bps: clamped,
+        block_hash: h,
+    }
+}
+
+pub fn verify_chain_link(blk: AmberBlock, prev_hash: str) -> bool {
+    let expected: str = compute_block_hash(blk.tick, blk.metric, blk.original_action, blk.confidence_bps, prev_hash)
+    return ct_eq(blk.block_hash, expected)
+}
+
+pub fn issue_ticket(blk: AmberBlock) -> ReplayTicket {
+    return ReplayTicket { block_hash: blk.block_hash }
+}
+
+pub fn consume_ticket(t: ReplayTicket) -> str {
+    return t.block_hash
+}
+
+pub fn test_fossil_chain() {
+    let genesis: str = "0000000000000000000000000000000000000000000000000000000000000000"
+    assert(clamp_conf_bps(-50) == 0)
+    assert(clamp_conf_bps(12500) == 10000)
+    assert(clamp_conf_bps(8750) == 8750)
+
+    let b0: AmberBlock = seal_block(0, 320, "ALLOW", 9400, genesis)
+    let b1: AmberBlock = seal_block(1, 840, "THROTTLE", 7600, b0.block_hash)
+    assert(verify_chain_link(b0, genesis))
+    assert(verify_chain_link(b1, b0.block_hash))
+    assert(!verify_chain_link(b1, genesis))
+
+    let ticket: ReplayTicket = issue_ticket(b1)
+    let root: str = consume_ticket(ticket)
+    assert_str_eq(root, b1.block_hash)
+    assert(str_len(root) == 64)
+}

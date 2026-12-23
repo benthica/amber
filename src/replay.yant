@@ -1,0 +1,88 @@
+mod replay
+
+pub trait ReplayPolicy {
+    fn evaluate(p: Self, metric: i64) -> str
+}
+
+pub struct StrictPolicy {
+    name: str,
+}
+
+pub struct RelaxedPolicy {
+    name: str,
+}
+
+impl ReplayPolicy for StrictPolicy {
+    fn evaluate(p: StrictPolicy, metric: i64) -> str {
+        if metric >= 800 {
+            return "BLOCK"
+        }
+        if metric >= 500 {
+            return "THROTTLE"
+        }
+        return "ALLOW"
+    }
+}
+
+impl ReplayPolicy for RelaxedPolicy {
+    fn evaluate(p: RelaxedPolicy, metric: i64) -> str {
+        if metric >= 950 {
+            return "BLOCK"
+        }
+        if metric >= 750 {
+            return "THROTTLE"
+        }
+        return "ALLOW"
+    }
+}
+
+pub fn replay_with_policy[P: ReplayPolicy](pol: P, metric: i64) -> str {
+    return pol.evaluate(metric)
+}
+
+pub fn make_threshold_policy(cutoff: i64) -> fn(metric: i64) -> str {
+    return fn(metric: i64) -> str {
+        if metric >= cutoff {
+            return "BLOCK"
+        }
+        return "ALLOW"
+    }
+}
+
+pub fn diff_action(before: str, after: str) -> str {
+    if str_eq(before, after) {
+        return "UNCHANGED"
+    }
+    return "FLIPPED"
+}
+
+pub fn count_flip(before: str, after: str) -> i64
+    post(r) => r >= 0 && r <= 1
+{
+    if str_eq(before, after) {
+        return 0
+    }
+    return 1
+}
+
+pub fn test_what_if_replay() {
+    let strict: StrictPolicy = StrictPolicy { name: "StrictPolicy" }
+    let relaxed: RelaxedPolicy = RelaxedPolicy { name: "RelaxedPolicy" }
+
+    assert_str_eq(replay_with_policy(strict, 320), "ALLOW")
+    assert_str_eq(replay_with_policy(strict, 680), "THROTTLE")
+    assert_str_eq(replay_with_policy(strict, 840), "BLOCK")
+
+    assert_str_eq(replay_with_policy(relaxed, 680), "ALLOW")
+    assert_str_eq(replay_with_policy(relaxed, 840), "THROTTLE")
+    assert_str_eq(replay_with_policy(relaxed, 950), "BLOCK")
+
+    let custom: fn(metric: i64) -> str = make_threshold_policy(700)
+    assert_str_eq(custom(699), "ALLOW")
+    assert_str_eq(custom(700), "BLOCK")
+
+    assert_str_eq(diff_action("ALLOW", "ALLOW"), "UNCHANGED")
+    assert_str_eq(diff_action("ALLOW", "THROTTLE"), "FLIPPED")
+    assert(count_flip("ALLOW", "ALLOW") == 0)
+    assert(count_flip("THROTTLE", "BLOCK") == 1)
+}

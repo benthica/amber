@@ -1,0 +1,80 @@
+mod main
+import fossil
+import replay
+import timeline_svg
+
+fn settle_metric(raw: i64) -> i64 {
+    let u: uncertain[i64] = uncertain(raw, 0.94)
+    return match settle(u, 0.80) {
+        Some(v) => v,
+        None => 0,
+    }
+}
+
+fn print_diff(tick: i64, metric: i64, orig: str, alt_s: str, alt_c: str) uses [IO] {
+    let ds: str = diff_action(orig, alt_s)
+    let dc: str = diff_action(orig, alt_c)
+    let l1: str = str_concat("[T", str_concat(i64_to_str(tick), str_concat("] metric=", str_concat(i64_to_str(metric), str_concat(" before=", orig)))))
+    let l2: str = str_concat(" | strict=", str_concat(alt_s, str_concat(" (", str_concat(ds, str_concat(") | closure700=", str_concat(alt_c, str_concat(" (", str_concat(dc, ")"))))))))
+    print(str_concat(l1, l2))
+}
+
+fn run_replay() -> i64 uses [IO, FS.Write("./memory/*")] {
+    print("=== Amber v0.1 — Deterministic Time-Travel Replay Engine ===")
+    let genesis: str = "0000000000000000000000000000000000000000000000000000000000000000"
+
+    let b0: AmberBlock = seal_block(0, settle_metric(320), "ALLOW", 9400, genesis)
+    let b1: AmberBlock = seal_block(1, settle_metric(680), "ALLOW", 8200, b0.block_hash)
+    let b2: AmberBlock = seal_block(2, settle_metric(840), "THROTTLE", 7600, b1.block_hash)
+    let b3: AmberBlock = seal_block(3, settle_metric(950), "BLOCK", 9100, b2.block_hash)
+    let b4: AmberBlock = seal_block(4, settle_metric(510), "ALLOW", 8800, b3.block_hash)
+
+    assert(verify_chain_link(b0, genesis))
+    assert(verify_chain_link(b1, b0.block_hash))
+    assert(verify_chain_link(b2, b1.block_hash))
+    assert(verify_chain_link(b3, b2.block_hash))
+    assert(verify_chain_link(b4, b3.block_hash))
+
+    let ticket: ReplayTicket = issue_ticket(b4)
+    let chain_root: str = consume_ticket(ticket)
+
+    let strict_pol: StrictPolicy = StrictPolicy { name: "StrictPolicy" }
+    let closure_pol: fn(metric: i64) -> str = make_threshold_policy(700)
+
+    let s0: str = replay_with_policy(strict_pol, b0.metric)
+    let s1: str = replay_with_policy(strict_pol, b1.metric)
+    let s2: str = replay_with_policy(strict_pol, b2.metric)
+    let s3: str = replay_with_policy(strict_pol, b3.metric)
+    let s4: str = replay_with_policy(strict_pol, b4.metric)
+
+    let c0: str = closure_pol(b0.metric)
+    let c1: str = closure_pol(b1.metric)
+    let c2: str = closure_pol(b2.metric)
+    let c3: str = closure_pol(b3.metric)
+    let c4: str = closure_pol(b4.metric)
+
+    print_diff(b0.tick, b0.metric, b0.original_action, s0, c0)
+    print_diff(b1.tick, b1.metric, b1.original_action, s1, c1)
+    print_diff(b2.tick, b2.metric, b2.original_action, s2, c2)
+    print_diff(b3.tick, b3.metric, b3.original_action, s3, c3)
+    print_diff(b4.tick, b4.metric, b4.original_action, s4, c4)
+
+    let fs_cnt: i64 = count_flip(b0.original_action, s0) + count_flip(b1.original_action, s1) + count_flip(b2.original_action, s2) + count_flip(b3.original_action, s3) + count_flip(b4.original_action, s4)
+    let fc_cnt: i64 = count_flip(b0.original_action, c0) + count_flip(b1.original_action, c1) + count_flip(b2.original_action, c2) + count_flip(b3.original_action, c3) + count_flip(b4.original_action, c4)
+
+    let html: str = render_amber_html(chain_root, fs_cnt, fc_cnt, b0.metric, b0.original_action, s0, c0, b1.metric, b1.original_action, s1, c1, b2.metric, b2.original_action, s2, c2, b3.metric, b3.original_action, s3, c3, b4.metric, b4.original_action, s4, c4)
+    match fs_write("./memory/amber_replay.html", html) {
+        Ok(_) => print("amber replay dashboard saved: ./memory/amber_replay.html"),
+        Err(e) => print(str_concat("write error: ", e)),
+    }
+    print(str_concat("flipped: strict=", str_concat(i64_to_str(fs_cnt), str_concat(" closure700=", str_concat(i64_to_str(fc_cnt), str_concat(" root=", str_slice(chain_root, 0, 16)))))))
+    return 0
+}
+
+pub fn main() -> i64 uses [IO, FS.Write("./memory/*")] {
+    let rc: i64 = run_replay()
+    let live: i64 = rc_live()
+    print(str_concat("perceus_rc_live=", i64_to_str(live)))
+    assert(live == 0)
+    return rc
+}

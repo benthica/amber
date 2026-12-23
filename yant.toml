@@ -1,0 +1,8 @@
+[package]
+name = "amber"
+version = "0.1.0"
+entry = "src/main.yant"
+
+[policy]
+deny = ["Proc", "FFI"]
+allow_paths = ["./memory/"]
