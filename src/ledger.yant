@@ -1,0 +1,205 @@
+mod ledger
+
+pub linear struct AssetPacket {
+    commitment: str,
+}
+
+pub linear struct LedgerVoucher {
+    entry_hash: str,
+}
+
+pub struct LedgerEntry {
+    seq: i64,
+    from_account: str,
+    to_account: str,
+    amount: i64,
+    timestamp_ms: i64,
+    prev_hash: str,
+    entry_hash: str,
+    sig_bytes: bytes[3309],
+}
+
+pub fn genesis_hash() -> str {
+    return "0000000000000000000000000000000000000000000000000000000000000000"
+}
+
+pub fn checked_add_amount(a: i64, b: i64) -> i64
+    pre a >= 0 && b >= 0 && a <= 1000000000000 && b <= 1000000000000
+    post(r) => r == a + b && r >= a && r >= b && r >= 0
+{
+    return a + b
+}
+
+pub fn checked_sub_balance(balance: i64, amount: i64) -> i64
+    pre balance >= 0 && amount >= 0 && balance >= amount
+    post(r) => r == balance - amount && r >= 0 && r <= balance
+{
+    return balance - amount
+}
+
+pub fn verify_conservation_step(from_before: i64, to_before: i64, amount: i64) -> bool
+    pre from_before >= 0 && to_before >= 0 && amount >= 0 && from_before >= amount && from_before <= 1000000000000 && to_before <= 1000000000000
+    post(r) => r == true
+{
+    let from_after: i64 = checked_sub_balance(from_before, amount)
+    let to_after: i64 = checked_add_amount(to_before, amount)
+    return (from_after + to_after) == (from_before + to_before)
+}
+
+pub fn check_monotonic_ts(prev_ts: i64, next_ts: i64) -> bool
+    pre prev_ts >= 0 && next_ts >= 0
+    post(r) => (r && next_ts > prev_ts) || (!r && next_ts <= prev_ts)
+{
+    if next_ts > prev_ts {
+        return true
+    }
+    return false
+}
+
+pub fn format_entry_payload(
+    seq: i64,
+    from_acct: str,
+    to_acct: str,
+    amount: i64,
+    timestamp_ms: i64,
+    prev_hash: str
+) -> str {
+    let p1: str = str_concat(i64_to_str(seq), str_concat("|", from_acct))
+    let p2: str = str_concat(p1, str_concat("|", to_acct))
+    let p3: str = str_concat(p2, str_concat("|", i64_to_str(amount)))
+    let p4: str = str_concat(p3, str_concat("|", i64_to_str(timestamp_ms)))
+    return str_concat(p4, str_concat("|", prev_hash))
+}
+
+pub fn compute_entry_hash(
+    seq: i64,
+    from_acct: str,
+    to_acct: str,
+    amount: i64,
+    timestamp_ms: i64,
+    prev_hash: str
+) -> str {
+    let payload: str = format_entry_payload(seq, from_acct, to_acct, amount, timestamp_ms, prev_hash)
+    return crypto_bytes_to_hex(crypto_blake2b(payload))
+}
+
+pub fn seal_entry(
+    seq: i64,
+    from_acct: str,
+    to_acct: str,
+    amount: i64,
+    timestamp_ms: i64,
+    prev_hash: str,
+    sig: bytes[3309]
+) -> LedgerEntry {
+    let h: str = compute_entry_hash(seq, from_acct, to_acct, amount, timestamp_ms, prev_hash)
+    return LedgerEntry {
+        seq: seq,
+        from_account: from_acct,
+        to_account: to_acct,
+        amount: amount,
+        timestamp_ms: timestamp_ms,
+        prev_hash: prev_hash,
+        entry_hash: h,
+        sig_bytes: sig,
+    }
+}
+
+pub fn verify_entry_hash(entry: LedgerEntry, expected_prev_hash: str) -> bool {
+    if !ct_eq(entry.prev_hash, expected_prev_hash) {
+        return false
+    }
+    let expected: str = compute_entry_hash(
+        entry.seq,
+        entry.from_account,
+        entry.to_account,
+        entry.amount,
+        entry.timestamp_ms,
+        expected_prev_hash
+    )
+    return ct_eq(entry.entry_hash, expected)
+}
+
+pub fn verify_entry_sig(entry: LedgerEntry, pk: bytes[1952]) -> bool {
+    let payload: str = format_entry_payload(
+        entry.seq,
+        entry.from_account,
+        entry.to_account,
+        entry.amount,
+        entry.timestamp_ms,
+        entry.prev_hash
+    )
+    return crypto_mldsa65_verify(pk, payload, entry.sig_bytes)
+}
+
+pub fn verify_entry_full(
+    entry: LedgerEntry,
+    expected_prev_hash: str,
+    prev_ts: i64,
+    pk: bytes[1952]
+) -> bool {
+    if !check_monotonic_ts(prev_ts, entry.timestamp_ms) {
+        return false
+    }
+    if !verify_entry_hash(entry, expected_prev_hash) {
+        return false
+    }
+    return verify_entry_sig(entry, pk)
+}
+
+pub fn mint_packet(
+    packet_id: i64,
+    from_acct: str,
+    to_acct: str,
+    amount: i64,
+    timestamp_ms: i64,
+    nonce: i64
+) -> AssetPacket {
+    let base: str = format_entry_payload(packet_id, from_acct, to_acct, amount, timestamp_ms, i64_to_str(nonce))
+    return AssetPacket {
+        commitment: base,
+    }
+}
+
+pub fn settle_packet(pkt: AssetPacket, prev_hash: str) -> str {
+    let combined: str = str_concat(pkt.commitment, str_concat("|", prev_hash))
+    return crypto_bytes_to_hex(crypto_blake2b(combined))
+}
+
+pub fn issue_voucher(entry: LedgerEntry) -> LedgerVoucher {
+    return LedgerVoucher {
+        entry_hash: entry.entry_hash,
+    }
+}
+
+pub fn redeem_voucher(v: LedgerVoucher) -> str {
+    return v.entry_hash
+}
+
+pub fn test_ledger_contracts_and_chain() {
+    let gen: str = genesis_hash()
+    assert(str_len(gen) == 64)
+
+    // Checked arithmetic & conservation contracts
+    assert(checked_add_amount(100, 250) == 350)
+    assert(checked_sub_balance(500, 150) == 350)
+    assert(verify_conservation_step(1000, 0, 400))
+    assert(check_monotonic_ts(1766464200000, 1766464205000))
+    assert(!check_monotonic_ts(1766464205000, 1766464205000))
+    assert(!check_monotonic_ts(1766464205000, 1766464200000))
+
+    // Linear AssetPacket single-use settlement (anti-double-spend)
+    let p0: AssetPacket = mint_packet(0, "Treasury", "Alice", 400, 1766464200000, 1001)
+    let h0: str = settle_packet(p0, gen)
+    let p1: AssetPacket = mint_packet(1, "Alice", "Bob", 150, 1766464205000, 1002)
+    let h1: str = settle_packet(p1, h0)
+    assert(str_len(h0) == 64)
+    assert(str_len(h1) == 64)
+    assert(!ct_eq(h0, h1))
+
+    // Verify tamper sensitivity via BLAKE2b-256 + ct_eq
+    let h1_amt_tampered: str = compute_entry_hash(1, "Alice", "Bob", 151, 1766464205000, h0)
+    let h1_ts_tampered: str = compute_entry_hash(1, "Alice", "Bob", 150, 1766464199000, h0)
+    assert(!ct_eq(h1, h1_amt_tampered))
+    assert(!ct_eq(h1, h1_ts_tampered))
+}

@@ -1,0 +1,215 @@
+mod ledger_demo
+import ledger
+import ledger_svg
+
+fn verify_and_render(
+    kp: MlDsa65KeyPair,
+    gen: str,
+    e0: LedgerEntry,
+    e1: LedgerEntry,
+    e2: LedgerEntry,
+    e3: LedgerEntry,
+    bal_treasury: i64,
+    bal_alice: i64,
+    bal_bob: i64,
+    bal_carol: i64,
+    initial_total: i64
+) -> i64
+    uses [IO, FS.Write("./memory/*")]
+{
+    let v0: LedgerVoucher = issue_voucher(e0)
+    let v1: LedgerVoucher = issue_voucher(e1)
+    let v2: LedgerVoucher = issue_voucher(e2)
+    let v3: LedgerVoucher = issue_voucher(e3)
+
+    // --- Full positive verification: monotonic ts + BLAKE2b-256 ct_eq + ML-DSA-65 ---
+    assert(verify_entry_full(e0, gen, 0, kp.public_key))
+    assert(verify_entry_full(e1, e0.entry_hash, e0.timestamp_ms, kp.public_key))
+    assert(verify_entry_full(e2, e1.entry_hash, e1.timestamp_ms, kp.public_key))
+    assert(verify_entry_full(e3, e2.entry_hash, e2.timestamp_ms, kp.public_key))
+
+    // Redeem every linear voucher once
+    assert(ct_eq(redeem_voucher(v0), e0.entry_hash))
+    assert(ct_eq(redeem_voucher(v1), e1.entry_hash))
+    assert(ct_eq(redeem_voucher(v2), e2.entry_hash))
+    assert(ct_eq(redeem_voucher(v3), e3.entry_hash))
+
+    // Verify conservation sum
+    let final_total: i64 = checked_add_amount(
+        checked_add_amount(bal_treasury, bal_alice),
+        checked_add_amount(bal_bob, bal_carol)
+    )
+    assert(final_total == initial_total)
+
+    print("chain_verify: PASS (4/4 entries: monotonic_ts + BLAKE2b-256 ct_eq + ML-DSA-65)")
+    print(str_concat("conservation: PASS (total=", str_concat(i64_to_str(final_total), " delta=0)")))
+    print(str_concat("balances: Treasury=", str_concat(i64_to_str(bal_treasury), str_concat(" Alice=", str_concat(i64_to_str(bal_alice), str_concat(" Bob=", str_concat(i64_to_str(bal_bob), str_concat(" Carol=", i64_to_str(bal_carol)))))))))
+
+    // --- Negative Tamper Test 1: modify E1 amount 150 -> 151 ---
+    let e1_tampered_amt: LedgerEntry = LedgerEntry {
+        seq: e1.seq,
+        from_account: e1.from_account,
+        to_account: e1.to_account,
+        amount: 151,
+        timestamp_ms: e1.timestamp_ms,
+        prev_hash: e1.prev_hash,
+        entry_hash: e1.entry_hash,
+        sig_bytes: e1.sig_bytes,
+    }
+    let amt_hash_ok: bool = verify_entry_hash(e1_tampered_amt, e0.entry_hash)
+    let amt_sig_ok: bool = verify_entry_sig(e1_tampered_amt, kp.public_key)
+    assert(!amt_hash_ok)
+    assert(!amt_sig_ok)
+    print("tamper_amount(+1): DETECTED (ct_eq_hash=FAIL, mldsa65_sig=FAIL)")
+
+    // --- Negative Tamper Test 2: modify E2 timestamp 1766464212000 -> 1766464200000 ---
+    let e2_tampered_ts: LedgerEntry = LedgerEntry {
+        seq: e2.seq,
+        from_account: e2.from_account,
+        to_account: e2.to_account,
+        amount: e2.amount,
+        timestamp_ms: 1766464200000,
+        prev_hash: e2.prev_hash,
+        entry_hash: e2.entry_hash,
+        sig_bytes: e2.sig_bytes,
+    }
+    let ts_mono_ok: bool = check_monotonic_ts(e1.timestamp_ms, e2_tampered_ts.timestamp_ms)
+    let ts_hash_ok: bool = verify_entry_hash(e2_tampered_ts, e1.entry_hash)
+    let ts_sig_ok: bool = verify_entry_sig(e2_tampered_ts, kp.public_key)
+    assert(!ts_mono_ok)
+    assert(!ts_hash_ok)
+    assert(!ts_sig_ok)
+    print("tamper_timestamp(rollback): DETECTED (monotonic_ts=FAIL, ct_eq_hash=FAIL, mldsa65_sig=FAIL)")
+
+    // --- Generate SVG proof visualization ---
+    let svg: str = render_ledger_proof_svg(
+        e0.entry_hash,
+        e1.entry_hash,
+        e2.entry_hash,
+        e3.entry_hash,
+        bal_treasury,
+        bal_alice,
+        bal_bob,
+        bal_carol,
+        final_total,
+        !amt_hash_ok,
+        !amt_sig_ok,
+        !ts_mono_ok,
+        !ts_hash_ok,
+        !ts_sig_ok
+    )
+    match fs_write("./memory/amber_ledger_proof.svg", svg) {
+        Ok(_) => { print("svg proof saved: ./memory/amber_ledger_proof.svg") }
+        Err(e) => {
+            print(str_concat("svg write error: ", e))
+            return 1
+        }
+    }
+    return 0
+}
+
+fn run_ledger_demo() -> i64
+    uses [IO, Crypto.Rng, FS.Write("./memory/*")]
+{
+    print("=== Amber v0.2.0 — Tamper-Evident Audit & Ledger Engine ===")
+
+    // Generate ML-DSA-65 signing keypair
+    let kp: MlDsa65KeyPair = crypto_mldsa65_keygen()
+    let gen: str = genesis_hash()
+
+    // Initial account balances (conservation total = 1000)
+    let mut bal_treasury: i64 = 1000
+    let mut bal_alice: i64 = 0
+    let mut bal_bob: i64 = 0
+    let mut bal_carol: i64 = 0
+    let initial_total: i64 = 1000
+
+    let ts0: i64 = 1766464200000
+    let ts1: i64 = 1766464205000
+    let ts2: i64 = 1766464212000
+    let ts3: i64 = 1766464220000
+
+    // Transfer 0: Treasury -> Alice (400)
+    assert(verify_conservation_step(bal_treasury, bal_alice, 400))
+    bal_treasury = checked_sub_balance(bal_treasury, 400)
+    bal_alice = checked_add_amount(bal_alice, 400)
+    let p0: AssetPacket = mint_packet(0, "Treasury", "Alice", 400, ts0, 9000)
+    let _settled0: str = settle_packet(p0, gen)
+    let payload0: str = format_entry_payload(0, "Treasury", "Alice", 400, ts0, gen)
+
+    match crypto_mldsa65_sign(kp.private_key, payload0) {
+        Ok(sig0) => {
+            let e0: LedgerEntry = seal_entry(0, "Treasury", "Alice", 400, ts0, gen, sig0)
+
+            // Transfer 1: Alice -> Bob (150)
+            assert(verify_conservation_step(bal_alice, bal_bob, 150))
+            bal_alice = checked_sub_balance(bal_alice, 150)
+            bal_bob = checked_add_amount(bal_bob, 150)
+            let p1: AssetPacket = mint_packet(1, "Alice", "Bob", 150, ts1, 9001)
+            let _settled1: str = settle_packet(p1, e0.entry_hash)
+            let payload1: str = format_entry_payload(1, "Alice", "Bob", 150, ts1, e0.entry_hash)
+
+            match crypto_mldsa65_sign(kp.private_key, payload1) {
+                Ok(sig1) => {
+                    let e1: LedgerEntry = seal_entry(1, "Alice", "Bob", 150, ts1, e0.entry_hash, sig1)
+
+                    // Transfer 2: Bob -> Carol (75)
+                    assert(verify_conservation_step(bal_bob, bal_carol, 75))
+                    bal_bob = checked_sub_balance(bal_bob, 75)
+                    bal_carol = checked_add_amount(bal_carol, 75)
+                    let p2: AssetPacket = mint_packet(2, "Bob", "Carol", 75, ts2, 9002)
+                    let _settled2: str = settle_packet(p2, e1.entry_hash)
+                    let payload2: str = format_entry_payload(2, "Bob", "Carol", 75, ts2, e1.entry_hash)
+
+                    match crypto_mldsa65_sign(kp.private_key, payload2) {
+                        Ok(sig2) => {
+                            let e2: LedgerEntry = seal_entry(2, "Bob", "Carol", 75, ts2, e1.entry_hash, sig2)
+
+                            // Transfer 3: Treasury -> Carol (125)
+                            assert(verify_conservation_step(bal_treasury, bal_carol, 125))
+                            bal_treasury = checked_sub_balance(bal_treasury, 125)
+                            bal_carol = checked_add_amount(bal_carol, 125)
+                            let p3: AssetPacket = mint_packet(3, "Treasury", "Carol", 125, ts3, 9003)
+                            let _settled3: str = settle_packet(p3, e2.entry_hash)
+                            let payload3: str = format_entry_payload(3, "Treasury", "Carol", 125, ts3, e2.entry_hash)
+
+                            match crypto_mldsa65_sign(kp.private_key, payload3) {
+                                Ok(sig3) => {
+                                    let e3: LedgerEntry = seal_entry(3, "Treasury", "Carol", 125, ts3, e2.entry_hash, sig3)
+                                    return verify_and_render(kp, gen, e0, e1, e2, e3, bal_treasury, bal_alice, bal_bob, bal_carol, initial_total)
+                                }
+                                Err(e) => {
+                                    print(str_concat("sign3 failed: ", e))
+                                    return 1
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            print(str_concat("sign2 failed: ", e))
+                            return 1
+                        }
+                    }
+                }
+                Err(e) => {
+                    print(str_concat("sign1 failed: ", e))
+                    return 1
+                }
+            }
+        }
+        Err(e) => {
+            print(str_concat("sign0 failed: ", e))
+            return 1
+        }
+    }
+    return 0
+}
+
+pub fn main() -> i64
+    uses [IO, Crypto.Rng, FS.Write("./memory/*")]
+{
+    let rc: i64 = run_ledger_demo()
+    let live: i64 = rc_live()
+    print(str_concat("perceus_rc_live=", i64_to_str(live)))
+    assert(live == 0)
+    return rc
+}
