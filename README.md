@@ -5,7 +5,7 @@
 <h1 align="center">Amber (<code>v0.2.0</code>)</h1>
 
 <p align="center">
-  <strong>Deterministic Time-Travel Replay &amp; Tamper-Evident Audit/Ledger Engine over BLAKE2b-256 hash chains and ML-DSA-65 signatures in pure <a href="https://github.com/__ORG_ISURUSNA__/isurus">Isurus</a>.</strong>
+  <strong>Deterministic Time-Travel Replay &amp; Tamper-Evident Audit/Ledger Engine over BLAKE2b-256 hash chains and ML-DSA-65 signatures in pure <a href="https://github.com/benthica/isurus">Isurus</a>.</strong>
 </p>
 
 ## Pure Isurus Architecture
