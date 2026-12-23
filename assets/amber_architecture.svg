@@ -9,7 +9,7 @@
     </marker>
   </defs>
   <rect x="0" y="0" width="960" height="300" rx="12" fill="#F7F8FA" stroke="#475569" stroke-width="1.5"/>
-  <text x="28" y="34" font-family="system-ui, sans-serif" font-size="16" font-weight="700" fill="#134E4A">yantna/amber v0.1.0 — Deterministic Time-Travel Replay Blueprint</text>
+  <text x="28" y="34" font-family="system-ui, sans-serif" font-size="16" font-weight="700" fill="#134E4A">benthica/amber v0.1.0 — Deterministic Time-Travel Replay Blueprint</text>
   <text x="28" y="54" font-family="ui-monospace, monospace" font-size="11" fill="#475569">deny = ["Proc", "FFI"] | pure replay (uses []) | BLAKE2b-256 + ct_eq | linear ReplayTicket</text>
   <line x1="28" y1="68" x2="932" y2="68" stroke="#CBD5E1" stroke-width="1"/>
   <rect x="28" y="92" width="176" height="132" rx="8" fill="#FFFFFF" stroke="#134E4A" stroke-width="2"/>
