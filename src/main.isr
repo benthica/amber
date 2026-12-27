@@ -20,6 +20,10 @@ fn print_diff(tick: i64, metric: i64, orig: str, alt_s: str, alt_c: str) uses [I
 }
 
 fn run_replay() -> i64 uses [IO, FS.Write("./memory/*")] {
+    print(" ╔═╗ ╔╦╗ ╔╗  ╔═╗ ╦═╗")
+    print(" ╠═╣ ║║║ ╠╩╗ ║╣  ╠╦╝")
+    print(" ╩ ╩ ╩ ╩ ╚═╝ ╚═╝ ╩╚═  v0.1")
+    print(" ──────────────────────────")
     print("=== Amber v0.1 — Deterministic Time-Travel Replay Engine ===")
     let genesis: str = "0000000000000000000000000000000000000000000000000000000000000000"
 
