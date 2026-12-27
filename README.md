@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/amber_architecture.svg" width="100%" alt="Amber — Deterministic Time-Travel Replay &amp; Tamper-Evident Ledger Engine">
+  <img src="assets/brand/banner.jpg" width="100%" alt="Amber banner">
 </p>
 
 <h1 align="center">Amber (<code>v0.2.0</code>)</h1>
@@ -9,6 +9,10 @@
 </p>
 
 ## Pure Isurus Architecture
+
+<p align="center">
+  <img src="assets/amber_architecture.svg" width="100%" alt="Amber — Deterministic Time-Travel Replay &amp; Tamper-Evident Ledger Engine">
+</p>
 
 | Module | Role &amp; Compiler Guarantee |
 | :--- | :--- |
